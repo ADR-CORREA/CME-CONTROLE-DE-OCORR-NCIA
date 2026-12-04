@@ -23268,6 +23268,15 @@ const COM_MODELOS = [
       `Com os cumprimentos de estilo, neste ato representada pela Central de Monitoramento Eletrônica – CME vem informar que <b>${c.nome_monitorado}</b>, não compareceu até a presente data nesta Central para o recebimento do Dispositivo de Proteção Preventiva - DPP Botão do Pânico.`,
       `Registra-se que o não comparecimento inviabiliza a implementação da medida judicialmente determinada, comprometendo a efetividade do monitoramento e o regular cumprimento das condições impostas.`,
     ]},
+  // (04/12/2026) modelo da Comunicação — Ofício 3048/2026 (JVD 2ª Vara de Macapá): nem a vítima (DPP) nem o requerido
+  // (tornozeleira) compareceram. "Nome do monitorado" = requerido; a vítima vem no campo próprio.
+  { id:'nao-comparecimento-partes', cat:'Informativo', nome:'Não comparecimento das partes',
+    assunto:'Informa não comparecimento das partes',
+    campos:[{id:'nome_vitima', label:'Nome da vítima (DPP)', tipo:'text'}],
+    corpo:c=>[
+      `Com os cumprimentos de estilo, neste ato representado pela Central de Monitoramento Eletrônica – CME, informa que <b>${c.nome_vitima || '____'}</b> e <b>${c.nome_monitorado}</b>, até a presente data não compareceram nesta Central de monitoramento para vinculação ao Dispositivo de Proteção Preventiva à vítima – Botão do Pânico-DPP e colocação da Tornozeleira Eletrônica.`,
+      `Desta forma, fica esta central de monitoramento impossibilitada de dar cumprimento à decisão em anexo.`,
+    ]},
   { id:'nunca-vinculado', cat:'Informativo', nome:'Nunca Foi Vinculado — Impossibilidade',
     assunto:'Informativo',
     campos:[
