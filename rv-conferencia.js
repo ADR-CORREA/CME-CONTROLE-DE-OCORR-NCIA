@@ -201,25 +201,35 @@ function rvq_aprovou(aprovado, grupos) {
    "o monitorado"). C2: id, processo, quem, quando e versão; nome do arquivo só com id e data. */
 const _RVQ_PARADA = new Set(('NAO DEVE DEVERA PODE PODERA E OU COM EM NO NA NOS NAS A O AS OS QUE SE POR PARA AO AOS PELO PELA PELOS PELAS SEU SUA SEUS SUAS '
   + 'ESTA ESTE ESSA ESSE FOI ERA SER TER TEM QUANDO ONDE COMO JA SEM MAIS RESIDENTE DOMICILIADA DOMICILIADO PORTADORA PORTADOR NASCIDA NASCIDO BRASILEIRA BRASILEIRO '
+  + 'URGENCIA URGENTE DEFERIDA DEFERIDAS CONCEDIDA CONCEDIDAS VIGENTE VIGENTES '
   + 'CPF RG IDADE ANOS MENOR MAIOR GENITORA GENITOR EX COMPANHEIRA COMPANHEIRO ESPOSA ESPOSO FILHA FILHO MAE PAI QUALIFICADA QUALIFICADO ACIMA ABAIXO').split(' '));
 const _RVQ_LIGA = new Set(['DA', 'DE', 'DO', 'DAS', 'DOS', 'DI', 'DU']);
 // nome logo depois de "vítima/ofendida/requerente" sai (o rótulo fica): "A VÍTIMA MARIA DA SILVA, residente" → "A VÍTIMA, residente"
 function _rvqTiraVitima(t) {
-  return t.replace(/(V[IÍ]TIMA|OFENDID[AO]|REQUERENTE)([\s:(-]*)((?:SRA?\.?|SENHORA|SR\.?)\s+)?([^\s.,;:()"]+(?:\s+[^\s.,;:()"]+){0,7})/gi, (m, rot, sep, trat, resto) => {
-    const pal = resto.split(/\s+/), nome = [];
+  // procura rótulo a rótulo e continua logo depois dele: um rótulo sem nome ("medidas protetivas deferidas…")
+  // não pode engolir o texto seguinte e esconder outro rótulo ("…em favor da vítima MARIA")
+  const re = /(V[IÍ]TIMA|OFENDID[AO]|REQUERENTE|PROTEGID[AO]|PROTETIVAS?|\bMPU\b)([\s:,(-]*)((?:SRA?\.?|SENHORA|SR\.?)\s+)?/gi;
+  const caixa = p => p === p.toUpperCase() && p !== p.toLowerCase() ? 'alta' : /^[A-ZÀ-Ú]/.test(p) ? 'inicial' : 'baixa';
+  let out = '', pos = 0, m;
+  while ((m = re.exec(t))) {
+    const fim = m.index + m[0].length, resto = t.slice(fim).match(/^[^\s.,;:()"]+(?:\s+[^\s.,;:()"]+){0,7}/);
+    if (!resto) continue;
     // o nome acaba onde a escrita muda: "JOANA SILVA ligou" (caixa alta → minúscula) ou "Joana Silva não" (inicial maiúscula → minúscula)
-    const caixa = p => p === p.toUpperCase() && p !== p.toLowerCase() ? 'alta' : /^[A-ZÀ-Ú]/.test(p) ? 'inicial' : 'baixa', modo = pal.length ? caixa(pal[0]) : 'baixa';
+    const pal = resto[0].split(/\s+/), modo = caixa(pal[0]), nome = [];
     for (const p of pal) {
       const P = _rvcNorm(p), liga = _RVQ_LIGA.has(P);
+      if (liga && !nome.length) break;
       if (!/^[A-Z]{2,}$/.test(P) || (_RVQ_PARADA.has(P) && !liga)) break;
       if (modo !== 'baixa' && !liga && caixa(p) !== modo) break;
       nome.push(p);
     }
     while (nome.length && _RVQ_LIGA.has(_rvcNorm(nome[nome.length - 1]))) nome.pop();
-    if (!nome.length) return m;
-    const sobra = pal.slice(nome.length).join(' ');
-    return rot + (sobra ? ' ' + sobra : '');
-  });
+    if (!nome.length) continue;
+    const nomeTxt = resto[0].match(new RegExp('^\\S+(?:\\s+\\S+){' + (nome.length - 1) + '}'))[0];
+    out += t.slice(pos, m.index) + m[1];
+    pos = re.lastIndex = fim + nomeTxt.length;
+  }
+  return out + t.slice(pos);
 }
 function _rvqRegexNome(nome) {
   const cls = { A: '[AÁÀÂÃÄ]', E: '[EÉÈÊË]', I: '[IÍÌÎÏ]', O: '[OÓÒÔÕÖ]', U: '[UÚÙÛÜ]', C: '[CÇ]', N: '[NÑ]' };
@@ -232,10 +242,12 @@ function rvq_mascarar(texto, nomeMonitorado) {
   const guarda = [];
   // nº de processo (CNJ) fica como está — sem isto os números dele pareceriam telefone/CPF
   t = t.replace(/\d{7}-?\d{2}\.?\d{4}\.?\d\.?\d{2}\.?\d{4}/g, m => '\u0001' + (guarda.push(m) - 1) + '\u0002');
-  t = t.replace(/(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)|(?<!\d)\d{11}(?!\d)/g, '***');                       // CPF (formatado ou 11 dígitos)
+  t = t.replace(/(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)|(?<!\d)\d{3} \d{3} \d{3}[ -]\d{2}(?!\d)|(?<!\d)\d{11}(?!\d)/g, '***');   // CPF (formatado, com espaços ou 11 dígitos)
+  t = t.replace(/\+\s?55[\s-]*\(?\d{2}\)?[\s-]*9?\d{4}[-\s]?\d{4}(?!\d)|(?<![\d\/.,])\(?\d{2}\)?\s9?\d{4}[-\s]\d{4}(?!\d)/g, '***');   // telefone com +55 ou com espaços
   t = t.replace(/\bCEP\b\s*:?\s*\d{2}\.?\d{3}-?\d{3}/gi, 'CEP ***').replace(/(?<!\d)\d{5}-\d{3}(?!\d)/g, '***');  // CEP
   t = t.replace(/\(\d{2}\)\s?9?\d{4}[-\s]?\d{4}|(?<![\d\/.,])(?:\d{2}\s)?9?\d{4}-\d{4}(?!\d)|(?<!\d)\d{10}(?!\d)/g, '***'); // telefone
   t = t.replace(/(N[º°]\.?|\bN\.|\bNO\.|\bNUM\.?|\bN[UÚ]MERO|\bNR\.?|\bCASA)(\s*:?\s*)\d+[A-Za-z]?\b/gi, (m, r, s) => r + s + '***'); // nº da casa
+  t = t.replace(/\b(RUA|R\.|AV\.?|AVENIDA|TRAVESSA|TV\.?|PASSAGEM|PSG\.?|ALAMEDA|RAMAL|ESTRADA|RODOVIA|BECO|VILA|QUADRA|LOTE)(?![A-Za-zÀ-ú])([^,;\n]{0,60}?,\s*)\d+[A-Za-z]?(?:-[A-Za-z0-9]{1,3})?(?![\d\/:])/gi, (m, l, meio) => l + meio + '***'); // logradouro, número
   t = _rvqTiraVitima(t);
   const rn = nomeMonitorado && _rvqRegexNome(nomeMonitorado);
   if (rn) t = t.replace(rn, (m, antes) => antes + 'o monitorado');
