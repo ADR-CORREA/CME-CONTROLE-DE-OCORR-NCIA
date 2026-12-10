@@ -381,6 +381,8 @@ function _rvjFinalizar(ov, modo, selecionados, res, orcamento) {
   const comAchado = res.filter(r => r.itens.length), avisos = res.flatMap(r => r.base.avisos);
   if (orcamento.naoLidos) avisos.push(orcamento.naoLidos + ' documento(s) sem data no nome não foram lidos (' + (_rvj_parar ? 'leitura pulada' : 'limite de ' + _RVJ_LER_TOTAL + ' leituras por relatório') + ') — entraram só pela data de envio');
   if (typeof rvq_marcar === 'function') res.forEach(r => rvq_marcar(r.grupo, 'justif', rvj_estadoQuadro(r.base, _rvj_parar)));
+  // (10/12/2026) detalhe para o "Exportar conferência" (só nome do documento, nível e motivo — nunca o conteúdo)
+  if (typeof rvq_detalhe === 'function') res.forEach(r => rvq_detalhe(r.grupo, 'justif', r.itens.map(x => ({ idOc: x.v.idOc, docs: x.achados.map(a => ({ documento: a.ev.nome, nivel: a.nivel, motivo: a.motivo })) }))));
   if (!comAchado.length && !avisos.length) {
     ov.remove();
     _mostrarToast('\u{2705} Cruzamento feito: nenhuma justificativa no CME para estas violações.', 'sucesso');
