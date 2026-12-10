@@ -22114,7 +22114,13 @@ function rv_gerarTodos(modo) {
 }
 
 // gruposConferidos: vem do cruzamento com as justificativas (rv-justificativas.js), já sem as violações retiradas.
-function rv_gerarSelecionados(modo = 'html', gruposConferidos) {
+// aprovado: sai do quadro "Conferências" (rv-conferencia.js, rvq_) — sem ele nenhum relatório com violação é gerado (10/12/2026).
+function rv_gerarSelecionados(modo = 'html', gruposConferidos, aprovado) {
+  if (gruposConferidos && gruposConferidos.some(g => g.length) && !(typeof rvq_aprovou === 'function' && rvq_aprovou(aprovado, gruposConferidos))) {
+    _rv_semViolPend = [];
+    _mostrarToast('\u{26D4} O relatório só sai depois do quadro "Conferências" (as 4 conferências). Nada foi gerado — clique em Gerar de novo.', 'erro');
+    return;
+  }
   // os "sem violação" (tudo retirado) chegam pela fila _rv_semViolPend, junto com os conferidos
   const selecionados = gruposConferidos ? gruposConferidos.concat(_rv_semViolPend) : _rv_grupos.filter((_, i) =>
     document.getElementById(`rv-chk-${i}`)?.checked
@@ -22139,12 +22145,11 @@ function rv_gerarSelecionados(modo = 'html', gruposConferidos) {
       if (!comV.length) { rv_gerarSelecionados(modo, []); return; }
       selecionados.length = 0; selecionados.push(...comV);
     }
-    // 1º a conferência das violações (registro do AKILES, tratamento, GPS); ela segue para as justificativas
-    if (typeof rvc_antesDeGerar === 'function') { rvc_antesDeGerar(modo, selecionados); return; }
-    if (typeof rvj_antesDeGerar === 'function') { rvj_antesDeGerar(modo, selecionados); return; }
-    // o módulo não carregou (rede/cache): nunca gerar calado sem o cruzamento
-    if (!confirm('O cruzamento com as justificativas do CME não carregou (recarregue a página com Ctrl+F5).\n\nGerar o relatório mesmo assim, SEM conferir as justificativas da pasta?')) return;
-    addLog('Relatório de violações gerado SEM o cruzamento de justificativas (módulo não carregou) (' + (usuarioAtual?.nome || '') + ')', { action: 'rv-justificativa', modulo: 'Relatório' });
+    // 1º a conferência das violações (registro do AKILES, tratamento, GPS, horário); ela segue para as justificativas
+    // e termina no quadro "Conferências". Sem o módulo (rede/cache) NADA é gerado (10/12/2026: antes havia "gerar mesmo assim").
+    if (typeof rvc_antesDeGerar === 'function' && typeof rvq_fechar === 'function') { rvc_antesDeGerar(modo, selecionados); return; }
+    _mostrarToast('\u{26D4} A conferência das violações não carregou (recarregue a página com Ctrl+F5). Nada foi gerado.', 'erro');
+    return;
   }
 
   // Co-assinatura automática do gerente (se nenhum foi escolhido manualmente)
@@ -30631,14 +30636,14 @@ function estat_exportarResultado() {
 <script src="saida-temp.js?v=20261022a"></script>
 <script src="violacoes-graves.js?v=20261022a"></script>
 <script src="radar-mandado.js?v=20261020f4"></script>
-<script src="rv-justificativas.js?v=20261109a"></script>
+<script src="rv-justificativas.js?v=20261210a"></script>
 <script src="usuarios-lote.js?v=20261112a"></script>
 <script src="estoque-plantao.js?v=20261112b"></script>
 <script src="estoque-plantao-tela.js?v=20261112b"></script>
 <script src="passagem-servico.js?v=20261112b"></script>
 <script src="upload-imagem-pdf.js?v=20261020f4"></script>
 <script src="assinatura-foto.js?v=20261021a"></script>
-<script src="rv-conferencia.js?v=20261026a"></script>
+<script src="rv-conferencia.js?v=20261210a"></script>
 <script src="rv-conferencia-horario.js?v=20261022a"></script>
 <script src="parecer-ocorrencia.js?v=20261026a"></script>
 <script src="resposta-decisao.js?v=20261109a"></script>

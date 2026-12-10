@@ -182,7 +182,16 @@ function rvj_semelhancaNome(a, b) {
   return ok / Math.max(ta.length, tb.length);
 }
 
-if (typeof module !== 'undefined') module.exports = { rvj_datasDoTexto, rvj_datasDoNome, rvj_classificarDoc, rvj_periodoViolacao, rvj_casar, rvj_semelhancaNome };
+/* (10/12/2026) Conferência 4 no quadro "Conferências" (rvq_, em rv-conferencia.js):
+   rodou = pasta aberta e documentos lidos; não rodou = pasta fora do ar, sem pasta, documento ilegível ou leitura pulada. */
+function rvj_estadoQuadro(base, pulou) {
+  const falhas = (base.avisos || []).filter(a => /confira à mão|nenhuma pasta/i.test(a));
+  if (base.naoLidos) falhas.push(base.naoLidos + ' documento(s) sem data no nome não foram lidos (' + (pulou ? 'leitura pulada' : 'limite de leituras') + ').');
+  if (falhas.length) return { st: 'falhou', txt: falhas.join(' ') };
+  const n = (base.evs || []).length;
+  return { st: 'ok', txt: 'Pasta conferida' + (n ? ': ' + n + ' documento(s) de justificativa considerado(s).' : ': nenhum atestado, declaração ou audiência no período.') };
+}
+if (typeof module !== 'undefined') module.exports = { rvj_datasDoTexto, rvj_datasDoNome, rvj_classificarDoc, rvj_periodoViolacao, rvj_casar, rvj_semelhancaNome, rvj_estadoQuadro };
 
 /* ───────────────────────── busca no CME (pastas + Triagem) ───────────────────────── */
 let _rvj_decisoes = {};     // { idOc: { acao:'retirar'|'manter', motivo } } — lembradas enquanto a página estiver aberta
@@ -290,10 +299,10 @@ async function _rvjEvidencias(grupo, orcamento, progresso) {
   // sem data no nome: lê o conteúdo dos mais próximos do período (a leitura é lenta), o resto fica pela data de envio
   const perto = b => (b.entrega && ini) ? Math.min(Math.abs(_rvjDifDias(ini, b.entrega)), Math.abs(_rvjDifDias(fim, b.entrega))) : 999;
   semData.sort((a, b) => perto(a) - perto(b));
-  let lidos = 0;
+  let lidos = 0, naoLidos = 0;
   for (const b of semData) {
     const caberia = lidos < _RVJ_LER_POR_MONITORADO && perto(b) <= 45;
-    if (caberia && (_rvj_parar || orcamento.n <= 0)) orcamento.naoLidos++;
+    if (caberia && (_rvj_parar || orcamento.n <= 0)) { orcamento.naoLidos++; naoLidos++; }
     if (caberia && !_rvj_parar && orcamento.n > 0) {
       lidos++; orcamento.n--;
       if (progresso) progresso('lendo "' + b.nome + '" de ' + nome);
@@ -311,7 +320,7 @@ async function _rvjEvidencias(grupo, orcamento, progresso) {
     evs.push({ origem: 'triagem', nome: 'Atendimento de Justificativa na Triagem (' + String(x.data || '').split('-').reverse().join('/') + ')',
       obs: x.obs || '', tipoDoc: 'justificativa', dias: d.dias, horas: d.horas, fonte: d.dias.length ? 'texto' : 'entrega', entrega: x.data || null });
   });
-  return { nome, avisos, evs, continuas };
+  return { nome, avisos, evs, continuas, naoLidos };
 }
 
 // resultado por violação: [{ v, achados:[{ev, nivel, motivo}], nivel }]
@@ -323,13 +332,20 @@ function _rvjCruzarGrupo(grupo, base) {
   }).filter(x => x.achados.length);
 }
 
+function _rvjFalhar(grupos, txt) { if (typeof rvq_falharTodos === 'function') rvq_falharTodos(grupos, 'justif', txt); }
+// (10/12/2026) toda saída passa pelo quadro "Conferências"; sem ele (rv-conferencia.js não carregou) nada é gerado
+function _rvjFechar(modo, grupos) {
+  if (typeof rvq_fechar === 'function') return rvq_fechar(modo, grupos);
+  _mostrarToast('\u{26D4} O quadro de conferências não carregou (recarregue a página com Ctrl+F5). Nada foi gerado.', 'erro');
+}
+
 /* ───────────────────────── tela: antes de gerar ───────────────────────── */
 // Chamada por rv_gerarSelecionados: cruza, mostra o que achou e só então gera (com as violações retiradas fora).
 async function rvj_antesDeGerar(modo, selecionados) {
   if (!(typeof _r2Pronto === 'function' && _r2Pronto())) {
-    if (!confirm('Sem conexão com Arquivos: não dá para cruzar as violações com as justificativas da pasta do monitorado.\n\nGerar o relatório mesmo assim, sem o cruzamento?')) return;
-    addLog('Relatório de violações gerado SEM o cruzamento de justificativas (sem conexão com Arquivos) (' + (usuarioAtual?.nome || '') + ')', { action: 'rv-justificativa', modulo: 'Relatório' });
-    return rv_gerarSelecionados(modo, selecionados);
+    // (10/12/2026) vira "não rodou" no quadro Conferências (gerar exige motivo), em vez do confirm
+    _rvjFalhar(selecionados, 'Sem conexão com Arquivos — a pasta do monitorado não foi aberta.');
+    return _rvjFechar(modo, selecionados);
   }
   _rvj_parar = false;
   const rodada = ++_rvj_rodada, ov = _rvjOverlay();
@@ -357,18 +373,18 @@ async function rvj_antesDeGerar(modo, selecionados) {
   } catch (e) {
     if (rodada !== _rvj_rodada) return;
     ov.remove(); console.error('[CME] cruzamento de justificativas:', e);
-    if (!confirm('Não consegui terminar o cruzamento com as justificativas (' + (e.message || e) + ').\n\nGerar o relatório mesmo assim, sem o cruzamento?')) return;
-    addLog('Relatório de violações gerado SEM o cruzamento de justificativas (erro: ' + (e.message || e) + ') (' + (usuarioAtual?.nome || '') + ')', { action: 'rv-justificativa', modulo: 'Relatório' });
-    return rv_gerarSelecionados(modo, selecionados);
+    _rvjFalhar(selecionados, 'Não consegui terminar o cruzamento com as justificativas (' + (e.message || e) + ').');
+    return _rvjFechar(modo, selecionados);
   }
 }
 function _rvjFinalizar(ov, modo, selecionados, res, orcamento) {
   const comAchado = res.filter(r => r.itens.length), avisos = res.flatMap(r => r.base.avisos);
   if (orcamento.naoLidos) avisos.push(orcamento.naoLidos + ' documento(s) sem data no nome não foram lidos (' + (_rvj_parar ? 'leitura pulada' : 'limite de ' + _RVJ_LER_TOTAL + ' leituras por relatório') + ') — entraram só pela data de envio');
+  if (typeof rvq_marcar === 'function') res.forEach(r => rvq_marcar(r.grupo, 'justif', rvj_estadoQuadro(r.base, _rvj_parar)));
   if (!comAchado.length && !avisos.length) {
     ov.remove();
     _mostrarToast('\u{2705} Cruzamento feito: nenhuma justificativa no CME para estas violações.', 'sucesso');
-    return rv_gerarSelecionados(modo, selecionados);
+    return _rvjFechar(modo, selecionados);
   }
   _rvjMostrarDecisao(ov, modo, res, avisos);
 }
@@ -470,5 +486,5 @@ function _rvjConfirmar(modo, res, itens) {
   }
   const restantes = grupos.filter(g => g.length);
   // os "sem violação" vão na fila do rv_gerarSelecionados, então gera mesmo com restantes vazio
-  if (restantes.length || vazios.length) rv_gerarSelecionados(modo, restantes);
+  if (restantes.length || vazios.length) _rvjFechar(modo, restantes);
 }

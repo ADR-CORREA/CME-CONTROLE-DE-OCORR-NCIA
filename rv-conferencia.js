@@ -97,7 +97,9 @@ function rvc_conferir(v) {
   // 2) tratamento do operador
   const trat = rvc_tratamentos(v.comentario), comProc = trat.filter(t => t.proc != null), final = comProc.length ? comProc[comProc.length - 1] : null;
   const textos = _rvcNorm(trat.map(t => t.texto).join(' '));
-  if (!trat.length && v.comentario !== undefined) add('aviso', 'sem-tratamento', 'Sem tratamento registrado pelo operador no AKILES.');
+  // (10/12/2026) sem a coluna do comentário (planilha antiga) a conferência 1 não roda — não passar calado
+  if (v.comentario === undefined) add('aviso', 'sem-registro', 'Sem o registro do AKILES desta violação (o tratamento e o texto do plantonista não vieram na planilha/busca) — a conferência do registro não rodou.');
+  else if (!trat.length) add('aviso', 'sem-tratamento', 'Sem tratamento registrado pelo operador no AKILES.');
   if (final && final.proc === 7) {
     if (bateria && dur != null && dur > RVC_BATERIA_MIN) {
       add('aviso', 'bateria-7', 'O operador marcou "7. não confirmada", mas descarga acima de ' + RVC_BATERIA_MIN + ' min é violação confirmada pela regra da CME — mantida; corrija o tratamento no AKILES' + (final.operador ? ' (' + final.operador + ')' : '') + '.');
@@ -148,14 +150,58 @@ function rvc_conferir(v) {
   return { nivel, achados, sugestao: nivel === 'trava' ? sugestao : null };
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { rvc_conferir, rvc_tratamentos, rvc_duracaoMin, rvc_data, rvc_feriados, rvc_marcosDoPeriodo };
+/* ═══ Quadro "Conferências" (prefixo rvq_) — pedido do Adriano (10/12/2026) ═══════════
+   "essas análises precisam rodar sempre": todo relatório passa por um quadro com as 4
+   conferências (1 registro do AKILES, 2 GPS, 3 horário da decisão, 4 justificativa na pasta).
+   Cada uma fica ok (rodou), falhou (não rodou — exige motivo para gerar) ou na (não se aplica).
+   rv_gerarSelecionados só gera com o "aprovado" que sai do quadro (rvq_aprovou). */
+const RVQ_CONF = [['akiles', 'Registro no AKILES', 'tratamento e texto do plantonista'], ['gps', 'GPS', 'pontos fora da zona e espelhamento'],
+  ['horario', 'Horário da decisão', 'restrição da decisão × horário da violação'], ['justif', 'Justificativa na pasta', 'atestado, declaração, audiência']];
+const RVQ_MOTIVO_MIN = 10;   // motivo curto demais ("ok", "sim") não explica nada
+let _rvq = {}, _rvq_aprovado = null;
+
+function rvq_chave(g) { return String((g && g[0] && g[0].nome) || '') + '|' + String((g && g[0] && g[0].processo) || ''); }
+function rvq_iniciar(grupos) { _rvq = {}; _rvq_aprovado = null; (grupos || []).forEach(g => { _rvq[rvq_chave(g)] = {}; }); }
+function rvq_marcar(g, conf, e) { const k = rvq_chave(g); (_rvq[k] = _rvq[k] || {})[conf] = { st: e.st, txt: e.txt }; }
+function rvq_falharTodos(grupos, conf, txt) { (grupos || []).forEach(g => rvq_marcar(g, conf, { st: 'falhou', txt })); }
+// conferência que ninguém marcou = não rodou (nenhum caminho passa calado)
+function rvq_estado(g, conf) { const e = (_rvq[rvq_chave(g)] || {})[conf]; return e || { st: 'falhou', txt: 'Esta conferência não rodou.' }; }
+
+// Conferências 1 e 2 a partir do rvc_conferir de cada violação (itens: [{ v, temGps, c }])
+function rvq_estadoRvc(itens) {
+  const semReg = itens.filter(it => it.c.achados.some(a => a.codigo === 'sem-registro')).length;
+  const akiles = semReg
+    ? { st: 'falhou', txt: semReg + ' de ' + itens.length + ' violação(ões) sem o registro do AKILES (o tratamento e o texto do plantonista não vieram).' }
+    : { st: 'ok', txt: itens.length + ' violação(ões) conferida(s) pelo registro do AKILES.' };
+  const zona = itens.filter(it => /INCLUS|EXCLUS/.test(_rvcNorm(it.v.tipo)));
+  const semGps = zona.filter(it => !it.temGps || it.c.achados.some(a => a.codigo === 'telemetria-erro')).length;
+  const gps = !zona.length ? { st: 'na', txt: 'Não se aplica (nenhuma violação de zona).' }
+    : semGps ? { st: 'falhou', txt: 'GPS não conferido em ' + semGps + ' de ' + zona.length + ' violação(ões) de zona (o robô não devolveu o trajeto ou a telemetria não foi lida).' }
+    : { st: 'ok', txt: 'GPS e espelhamento conferidos em ' + zona.length + ' violação(ões) de zona.' };
+  return { akiles, gps };
+}
+// Conferência 3: h = { decs, avisos } da pasta deste monitorado; avisoGeral = leitura pulada/sem conexão
+function rvq_estadoHorario(grupo, h, avisoGeral) {
+  if (!grupo.some(v => /INCLUS/.test(_rvcNorm(v.tipo)))) return { st: 'na', txt: 'Não se aplica (nenhuma saída de zona de inclusão).' };
+  if (h && h.decs && h.decs.length) return { st: 'ok', txt: 'Regra de recolhimento lida em: ' + h.decs.map(d => d.nome).slice(0, 2).join(', ') + '.' };
+  return { st: 'falhou', txt: (h && h.avisos && h.avisos.length) ? h.avisos.join(' ') : (avisoGeral || 'A decisão da pasta não foi lida — horário não conferido.') };
+}
+// o "aprovado" só existe se saiu do quadro, vale uma vez e cobre todos os grupos com violação
+function rvq_aprovou(aprovado, grupos) {
+  const ok = !!aprovado && aprovado === _rvq_aprovado && (grupos || []).filter(g => g.length).every(g => aprovado.chaves.includes(rvq_chave(g)));
+  _rvq_aprovado = null;
+  return ok;
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { rvc_conferir, rvc_tratamentos, rvc_duracaoMin, rvc_data, rvc_feriados, rvc_marcosDoPeriodo,
+  rvq_estadoRvc, rvq_estadoHorario, rvq_iniciar, rvq_marcar, rvq_falharTodos, rvq_estado, rvq_aprovou, rvq_chave };
 
 /* ───────────────────────── tela: antes de gerar ───────────────────────── */
 function _rvcSeguir(modo, grupos) {
   if (typeof rvj_antesDeGerar === 'function') return rvj_antesDeGerar(modo, grupos);
-  if (!confirm('O cruzamento com as justificativas do CME não carregou (recarregue a página com Ctrl+F5).\n\nGerar o relatório mesmo assim, SEM conferir as justificativas da pasta?')) return;
-  addLog('Relatório de violações gerado SEM o cruzamento de justificativas (módulo não carregou) (' + (usuarioAtual?.nome || '') + ')', { action: 'rv-justificativa', modulo: 'Relatório' });
-  return rv_gerarSelecionados(modo, grupos);
+  // (10/12/2026) sem o módulo das justificativas a conferência 4 vira "não rodou" no quadro (gerar exige motivo)
+  rvq_falharTodos(grupos, 'justif', 'O módulo das justificativas não carregou (recarregue a página com Ctrl+F5) — a pasta não foi conferida.');
+  return rvq_fechar(modo, grupos);
 }
 
 // acrescenta achados (horário da decisão) e recalcula o nível e a sugestão
@@ -191,10 +237,12 @@ async function _rvcLerHorarios(selecionados) {
 
 async function rvc_antesDeGerar(modo, selecionados) {
   // veredito do GPS que veio do robô junto com os mapas (rv_capturarViaCloud → window._rv_gps)
+  rvq_iniciar(selecionados);
   const gps = window._rv_gps || {};
   const comGps = v => { const g = gps[String(v.idOc || '').replace(/\D/g, '')]; return g ? Object.assign({}, v, { gps: g }) : v; };
   // horário de recolhimento das decisões da pasta (só para saídas de zona de inclusão)
-  const hor = (await _rvcLerHorarios(selecionados)) || {};
+  // (10/12/2026) sem conexão com Arquivos a leitura nem começava e ninguém era avisado
+  const hor = (await _rvcLerHorarios(selecionados)) || { _avisoGeral: 'Sem conexão com Arquivos — a decisão da pasta não foi lida, horário não conferido.' };
   // it.v fica sendo o objeto ORIGINAL do grupo (o "Retirar" filtra por identidade)
   const res = selecionados.map(g => {
     const h = hor[g[0].nome];
@@ -209,6 +257,11 @@ async function rvc_antesDeGerar(modo, selecionados) {
       }
       return { v, temGps: !!vg.gps, c };
     }) };
+  });
+  res.forEach(r => {
+    const e = rvq_estadoRvc(r.itens);
+    rvq_marcar(r.grupo, 'akiles', e.akiles); rvq_marcar(r.grupo, 'gps', e.gps);
+    rvq_marcar(r.grupo, 'horario', rvq_estadoHorario(r.grupo, hor[r.grupo[0].nome], hor._avisoGeral));
   });
   const comAchado = res.some(r => r.itens.some(it => it.c.nivel !== 'ok'));
   if (!comAchado) {
@@ -239,6 +292,8 @@ function _rvcMostrar(modo, res) {
         + '<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:13px">'
         + '<label style="cursor:pointer"><input type="radio" name="rvc-' + k + '" value="retirar"' + (dec && dec.acao === 'retirar' ? ' checked' : '') + ' onchange="_rvcAtualizar()"> Retirar do relatório</label>'
         + '<label style="cursor:pointer"><input type="radio" name="rvc-' + k + '" value="manter"' + (dec && dec.acao === 'manter' ? ' checked' : '') + ' onchange="_rvcAtualizar()"> Manter no relatório</label>'
+        // (10/12/2026) o _rvcLer já procurava este campo, mas ele nunca era desenhado: manter em vermelho passava sem motivo
+        + (trava ? '<input type="text" class="rvc-motivo" placeholder="Por que manter? (obrigatório)" value="' + esc(dec && dec.motivo || '') + '" oninput="_rvcAtualizar()" style="flex:1;min-width:180px;padding:4px 8px;border:1px solid var(--idv-borda);border-radius:6px;font-size:13px;display:' + (dec && dec.acao === 'manter' ? '' : 'none') + '">' : '')
         + '</div></div>';
     }).join('');
     return '<div style="margin-bottom:12px"><div class="idv-nome">' + esc(g0.nome) + ' <span class="idv-mono" style="color:var(--idv-sec);font-weight:400;font-size:12px">' + esc(g0.processo) + '</span>'
@@ -265,15 +320,17 @@ function _rvcLer() {
   });
 }
 function _rvcAtualizar() {
-  const ds = _rvcLer(), pend = ds.filter(d => !d.acao).length;
+  const ds = _rvcLer(), pend = ds.filter(_rvcPendente).length;
   const c = document.getElementById('rvc-contagem'), ok = document.getElementById('rvc-ok');
   if (c) c.textContent = ds.filter(d => d.acao === 'retirar').length + ' a retirar · ' + ds.filter(d => d.acao === 'manter').length + ' mantida(s)' + (pend ? ' · ' + pend + ' sem decisão' : '');
-  if (ok) { ok.disabled = !!pend; ok.style.opacity = pend ? '.5' : ''; ok.style.cursor = pend ? 'not-allowed' : 'pointer'; ok.title = pend ? 'Decida as violações em vermelho (retirar ou manter) antes de continuar' : ''; }
+  if (ok) { ok.disabled = !!pend; ok.style.opacity = pend ? '.5' : ''; ok.style.cursor = pend ? 'not-allowed' : 'pointer'; ok.title = pend ? 'Decida as violações em vermelho (retirar, ou manter dizendo por quê) antes de continuar' : ''; }
 }
+// vermelha sem decisão, ou mantida sem motivo
+function _rvcPendente(d) { return !d.acao || (d.trava && d.acao === 'manter' && !d.motivo); }
 function _rvcConfirmar() {
   const ov = document.getElementById('rvc-modal'), st = ov && ov._rvc; if (!st) return;
   const ds = _rvcLer();
-  if (ds.some(d => !d.acao)) { _mostrarToast('Decida as violações em vermelho antes de continuar.', 'erro'); return; }
+  if (ds.some(_rvcPendente)) { _mostrarToast('Decida as violações em vermelho (e diga por que manter) antes de continuar.', 'erro'); return; }
   const retirar = new Set(), frases = [];
   ds.forEach(d => {
     const it = st.itens[d.k], id = String(it.v.idOc || '');
@@ -296,4 +353,71 @@ function _rvcConfirmar() {
   const restantes = grupos.filter(g => g.length);
   if (restantes.length) _rvcSeguir(st.modo, restantes);
   else if (vazios.length) rv_gerarSelecionados(st.modo, []);
+}
+
+/* ───────────────── tela: quadro "Conferências" (última etapa antes de gerar) ───────────────── */
+const _RVQ_ST = { ok: ['\u{2705}', 'Rodou', 'var(--idv-ok)'], falhou: ['\u{274C}', 'Não rodou', 'var(--idv-cr)'], na: ['\u{2014}', 'Não se aplica', 'var(--idv-sec)'] };
+
+function rvq_fechar(modo, grupos) {
+  const comV = (grupos || []).filter(g => g.length);
+  if (!comV.length) { _rvq_aprovado = { chaves: [] }; return rv_gerarSelecionados(modo, grupos, _rvq_aprovado); } // só "sem violação"
+  let ov = document.getElementById('rvq-modal');
+  if (!ov) { ov = document.createElement('div'); ov.id = 'rvq-modal'; ov.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:9990;display:flex;align-items:center;justify-content:center;padding:16px'; document.body.appendChild(ov); }
+  const falhas = [];
+  const blocos = comV.map(g => {
+    const linhas = RVQ_CONF.map(([conf, rotulo, sub]) => {
+      const e = rvq_estado(g, conf), s = _RVQ_ST[e.st] || _RVQ_ST.falhou;
+      const k = e.st === 'falhou' ? falhas.push({ g, conf, rotulo, txt: e.txt }) - 1 : -1;
+      return '<div class="rvq-linha" data-st="' + e.st + '" style="display:grid;grid-template-columns:190px 110px 1fr;gap:10px;align-items:start;padding:6px 10px;border-top:1px solid var(--idv-linha);' + (e.st === 'falhou' ? 'box-shadow:inset 3px 0 0 var(--idv-cr)' : '') + '">'
+        + '<div><div style="font-weight:600">' + esc(rotulo) + '</div><div style="font-size:12px;color:var(--idv-sec)">' + esc(sub) + '</div></div>'
+        + '<div style="font-weight:600;color:' + s[2] + '">' + s[0] + ' ' + s[1] + '</div>'
+        + '<div style="font-size:13px">' + esc(e.txt)
+        + (k >= 0 ? '<input type="text" class="rvq-motivo" data-k="' + k + '" placeholder="Por que gerar sem esta conferência? (obrigatório)" oninput="_rvqAtualizar()" style="display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:5px 8px;border:1px solid var(--idv-borda);border-radius:6px;font-size:13px">' : '')
+        + '</div></div>';
+    }).join('');
+    return '<div style="border:1px solid var(--idv-borda);border-radius:6px;background:var(--idv-cartao);margin:8px 0">'
+      + '<div style="padding:8px 10px;font-weight:600">' + esc(g[0].nome) + ' <span class="idv-mono" style="color:var(--idv-sec);font-weight:400;font-size:12px">' + esc(g[0].processo || '') + '</span>'
+      + ' <span style="color:var(--idv-sec);font-weight:400;font-size:12px">· ' + g.length + ' violação(ões)</span></div>' + linhas + '</div>';
+  }).join('');
+  ov.innerHTML = '<div role="dialog" aria-modal="true" aria-labelledby="rvq-titulo" style="background:var(--idv-fundo);border:1px solid var(--idv-borda);border-radius:8px;max-width:900px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 8px 24px rgba(31,35,40,.18);font-size:14px;color:var(--idv-texto)">'
+    + '<div style="padding:14px 18px 10px;border-bottom:1px solid var(--idv-borda)"><div id="rvq-titulo" style="font-weight:600;font-size:16px">Conferências</div>'
+    + '<div style="color:var(--idv-sec);font-size:13px;margin-top:2px">As 4 conferências de cada relatório antes de ir ao Judiciário.'
+    + (falhas.length ? ' <b style="color:var(--idv-cr)">' + falhas.length + ' não rodou(aram)</b> — o relatório só sai com o motivo escrito em cada uma, e o motivo fica na auditoria.' : ' Todas rodaram.') + '</div></div>'
+    + '<div style="padding:4px 18px;overflow-y:auto;flex:1">' + blocos + '</div>'
+    + '<div style="padding:10px 18px;border-top:1px solid var(--idv-linha);display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap">'
+    + '<span id="rvq-contagem" style="flex:1;font-size:13px;color:var(--idv-sec)"></span>'
+    + '<button type="button" class="idv-btn mini" onclick="document.getElementById(\'rvq-modal\').remove();_mostrarToast(\'Geração cancelada — nenhum relatório foi gerado.\')">Cancelar</button>'
+    + '<button type="button" id="rvq-ok" class="idv-btn mini criar">Gerar relatório</button></div></div>';
+  ov._rvq = { modo, grupos, comV, falhas };
+  document.getElementById('rvq-ok').onclick = () => _rvqConfirmar();
+  _rvqAtualizar();
+  const primeiro = ov.querySelector('.rvq-motivo') || document.getElementById('rvq-ok'); if (primeiro) primeiro.focus();
+}
+
+function _rvqMotivos() { return [...document.querySelectorAll('#rvq-modal .rvq-motivo')].map(el => ({ k: +el.dataset.k, motivo: el.value.trim() })); }
+function _rvqAtualizar() {
+  const pend = _rvqMotivos().filter(m => m.motivo.length < RVQ_MOTIVO_MIN).length;
+  const c = document.getElementById('rvq-contagem'), ok = document.getElementById('rvq-ok');
+  if (c) c.textContent = pend ? pend + ' conferência(s) sem motivo (mínimo ' + RVQ_MOTIVO_MIN + ' letras)' : '';
+  if (ok) { ok.disabled = !!pend; ok.style.opacity = pend ? '.5' : ''; ok.style.cursor = pend ? 'not-allowed' : 'pointer'; ok.title = pend ? 'Escreva por que gerar sem cada conferência marcada com \u{274C}' : ''; }
+}
+function _rvqConfirmar() {
+  const ov = document.getElementById('rvq-modal'), st = ov && ov._rvq; if (!st) return;
+  const ms = _rvqMotivos();
+  if (ms.some(m => m.motivo.length < RVQ_MOTIVO_MIN)) { _mostrarToast('Escreva o motivo de cada conferência que não rodou (\u{274C}) antes de gerar.', 'erro'); return; }
+  const quem = (typeof usuarioAtual !== 'undefined' && usuarioAtual && usuarioAtual.nome) || '';
+  ms.forEach(m => {
+    const f = st.falhas[m.k];
+    if (typeof auditar === 'function') auditar({ action: 'rv-conferencia-quadro', modulo: 'Relatório', alvo: 'Conferência ' + f.rotulo, monitorado: f.g[0].nome,
+      detalhe: 'GEROU SEM a conferência "' + f.rotulo + '" — ' + f.txt + ' — motivo: ' + m.motivo });
+  });
+  // UMA linha no registro de atividades (duas gravações seguidas do addLog se apagam)
+  const resumo = st.comV.map(g => g[0].nome + ': ' + RVQ_CONF.map(([conf, rotulo]) => {
+    const e = rvq_estado(g, conf), i = st.falhas.findIndex(f => f.g === g && f.conf === conf), mo = i >= 0 ? (ms.find(m => m.k === i) || {}).motivo : '';
+    return rotulo + ' ' + (e.st === 'ok' ? 'OK' : e.st === 'na' ? 'não se aplica' : 'NÃO RODOU (motivo: ' + mo + ')');
+  }).join(', ')).join(' | ');
+  if (typeof addLog === 'function') addLog('Relatório de violações — conferências: ' + resumo + ' (' + quem + ')', { action: 'rv-conferencia-quadro-resumo', modulo: 'Relatório' });
+  ov.remove();
+  _rvq_aprovado = { chaves: st.comV.map(rvq_chave) };
+  rv_gerarSelecionados(st.modo, st.grupos, _rvq_aprovado);
 }
