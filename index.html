@@ -21238,7 +21238,7 @@ function r2_iconeArquivo(nome) {
           if (document.getElementById('panel-triagem')?.classList.contains('active')) {
             renderizarTriagem();
           }
-          if (chave === 'oficios') com_sincronizarNumeroRemoto();
+          if (chave === 'oficios') { com_sincronizarNumeroRemoto(); _comVigiaConferir(); }
         }
     }
 
@@ -23909,10 +23909,9 @@ async function _comRegistrarOficioAgora(dados) {
           if (data && data.value && Array.isArray(data.value.registros)) { _cache['oficios'] = data.value; nLido = data.value.registros.length; }
         }
       } catch (e) {}
-      if (!lido && !(_cache['oficios'] && Array.isArray(_cache['oficios'].registros))) {
-        _mostrarToast('\u{26A0}\u{FE0F} Não consegui sincronizar a lista de ofícios (rede). O ofício nº ' + dados.numero + ' NÃO foi lançado na lista — gere de novo em instantes.', 'erro');
-        return false;
-      }
+      // (10/12/2026) sem a leitura NÃO grava a cópia da tela: ela pode estar sem o ofício que outra pessoa
+      // acabou de lançar, e gravar por cima apagaria esse ofício. Espera e tenta de novo; o vigia abaixo insiste depois.
+      if (!lido) { await new Promise(r => setTimeout(r, 300 * tentativa + Math.random() * 300)); continue; }
     }
     const o = JSON.parse(JSON.stringify(com_getOficios()));
     // LOG de produtividade (append-only): semeia do histórico na 1ª vez.
@@ -23952,6 +23951,7 @@ async function _comRegistrarOficioAgora(dados) {
           _cache['oficios'] = v;
           if (v.registros.some(r => r.numero === dados.numero && r.ano === dados.ano && (r.geradoEm || '') === (dados.geradoEm || ''))) {
             try { com_atualizarAvisoNumero(); } catch (e) {}
+            _comVigiar(dados);
             return true;
           }
         }
@@ -23959,8 +23959,62 @@ async function _comRegistrarOficioAgora(dados) {
     }
     await new Promise(r => setTimeout(r, 300 * tentativa + Math.random() * 300)); // refaz
   }
-  _mostrarToast('\u{26A0}\u{FE0F} O ofício nº ' + dados.numero + ' foi gerado, mas NÃO consegui lançar na lista de ofícios. Gere de novo (pode usar o mesmo número) ou avise a gerência.', 'erro');
+  _comVigiar(dados);
+  _mostrarToast('\u{26A0}\u{FE0F} O ofício nº ' + dados.numero + ' foi gerado, mas NÃO consegui lançar na lista de ofícios. Vou tentar de novo sozinho nos próximos minutos (deixe esta aba aberta); se ele não aparecer na lista, gere de novo (pode usar o mesmo número) ou avise a gerência.', 'erro');
   return false;
+}
+/* Vigia dos ofícios lançados por ESTA aba (10/12/2026) — caso 3100/3101:
+   duas pessoas leram a lista quase juntas; a gravação da segunda (feita sobre uma cópia sem o ofício
+   da primeira) caiu no banco DEPOIS que a primeira já tinha conferido — o 3100 sumiu e ninguém soube.
+   A conferência logo após gravar não pega isso, porque a gravação da outra pessoa ainda não chegou.
+   Agora a aba que gerou o ofício confere de novo depois de 3 s, 10 s, 30 s, 90 s e 5 min, e também
+   sempre que o banco avisa que a lista mudou; se o ofício dela sumiu, lança de novo na lista atual
+   (sem apagar o de ninguém). Não volta: ofício excluído de propósito (está em "excluidos") nem
+   número refeito por outra pessoa (o número continua na lista). Fica guardado só nesta aba (sessionStorage),
+   por 10 min depois da última conferência boa, e sobrevive ao F5. */
+const COM_VIGIA_ESPERAS_MS = [3000, 10000, 30000, 90000, 300000];
+const _COM_VIGIA_CHAVE = 'cme_oficios_vigia';
+function _comVigiaLer() { try { const l = JSON.parse(sessionStorage.getItem(_COM_VIGIA_CHAVE) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+function _comVigiaGuardar(l) { try { if (l.length) sessionStorage.setItem(_COM_VIGIA_CHAVE, JSON.stringify(l)); else sessionStorage.removeItem(_COM_VIGIA_CHAVE); } catch (e) {} }
+function _comVigiar(dados) {
+  if (!window._db || !dados) return;
+  const l = _comVigiaLer().filter(x => !(x.dados && x.dados.numero === dados.numero && x.dados.ano === dados.ano));
+  l.push({ dados, ate: Date.now() + 10 * 60 * 1000 });
+  _comVigiaGuardar(l);
+  COM_VIGIA_ESPERAS_MS.forEach(ms => setTimeout(_comVigiaConferir, ms));
+}
+let _comVigiaRodando = false;
+async function _comVigiaConferir() {
+  if (_comVigiaRodando || !window._db || !_comVigiaLer().length) return;
+  _comVigiaRodando = true;
+  const voltar = [];
+  try {
+    const { data, error } = await _dbLerChave('cme_oficios');
+    const v = data && data.value;
+    if (error || !v || !Array.isArray(v.registros)) return; // sem leitura: confere na próxima vez
+    const excl = Array.isArray(v.excluidos) ? v.excluidos : [];
+    const agora = Date.now();
+    const l = _comVigiaLer().filter(x => {
+      const d = x.dados;
+      if (!d) return false;
+      if (v.registros.some(r => r.numero === d.numero && r.ano === d.ano)) return agora < x.ate; // está na lista
+      if (excl.some(r => r.numero === d.numero && r.ano === d.ano && (r.geradoEm || '') === (d.geradoEm || ''))) return false; // excluído de propósito
+      voltar.push(d); return false; // sumiu: lança de novo (o registro volta ao vigia)
+    });
+    _comVigiaGuardar(l);
+  } catch (e) {
+  } finally { _comVigiaRodando = false; }
+  for (const d of voltar) {
+    console.warn('[CME] ofício nº ' + d.numero + '/' + d.ano + ' sumiu da lista (outra gravação passou por cima) — lançando de novo.');
+    const ok = await com_registrarOficio(d).catch(() => false);
+    if (ok) _mostrarToast('\u{1F6E1}\u{FE0F} O ofício nº ' + d.numero + '/' + d.ano + ' tinha saído da lista (outra pessoa gravou ao mesmo tempo) e já foi lançado de novo.', 'sucesso');
+  }
+}
+// aba recarregada (F5) com ofício ainda em conferência: retoma quando os dados do CME carregarem
+if (_comVigiaLer().length) {
+  const _comVigiaRetomar = setInterval(() => {
+    if (typeof usuarioAtual !== 'undefined' && usuarioAtual && _dadosCarregados) { clearInterval(_comVigiaRetomar); _comVigiaConferir(); }
+  }, 5000);
 }
 /* (26/10/2026) Ofício gerado a partir de uma ocorrência ("Gerar comunicação" nos Críticos/Ocorrências):
    grava o nº do ofício NA ocorrência e manda o caso para a fila da Comunicação (etapa 'comunicacao'),
