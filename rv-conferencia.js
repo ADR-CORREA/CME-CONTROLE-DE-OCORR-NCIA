@@ -207,7 +207,14 @@ const _RVQ_LIGA = new Set(['DA', 'DE', 'DO', 'DAS', 'DOS', 'DI', 'DU']);
 function _rvqTiraVitima(t) {
   return t.replace(/(V[IÍ]TIMA|OFENDID[AO]|REQUERENTE)([\s:(-]*)((?:SRA?\.?|SENHORA|SR\.?)\s+)?([^\s.,;:()"]+(?:\s+[^\s.,;:()"]+){0,7})/gi, (m, rot, sep, trat, resto) => {
     const pal = resto.split(/\s+/), nome = [];
-    for (const p of pal) { const P = _rvcNorm(p); if (!/^[A-Z]{2,}$/.test(P) || (_RVQ_PARADA.has(P) && !_RVQ_LIGA.has(P))) break; nome.push(p); }
+    // o nome acaba onde a escrita muda: "JOANA SILVA ligou" (caixa alta → minúscula) ou "Joana Silva não" (inicial maiúscula → minúscula)
+    const caixa = p => p === p.toUpperCase() && p !== p.toLowerCase() ? 'alta' : /^[A-ZÀ-Ú]/.test(p) ? 'inicial' : 'baixa', modo = pal.length ? caixa(pal[0]) : 'baixa';
+    for (const p of pal) {
+      const P = _rvcNorm(p), liga = _RVQ_LIGA.has(P);
+      if (!/^[A-Z]{2,}$/.test(P) || (_RVQ_PARADA.has(P) && !liga)) break;
+      if (modo !== 'baixa' && !liga && caixa(p) !== modo) break;
+      nome.push(p);
+    }
     while (nome.length && _RVQ_LIGA.has(_rvcNorm(nome[nome.length - 1]))) nome.pop();
     if (!nome.length) return m;
     const sobra = pal.slice(nome.length).join(' ');
