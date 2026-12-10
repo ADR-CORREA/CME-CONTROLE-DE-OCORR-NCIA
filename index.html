@@ -8349,6 +8349,7 @@ function fazerLogout() {
   _r2Session = null;
   localStorage.removeItem('cme_sessao');
   localStorage.removeItem('cme_r2_session');
+  try { sessionStorage.removeItem('cme_oficios_vigia'); } catch (e) {} // ofícios em conferência desta pessoa não passam para a próxima
   // Resetar visibilidade das abas para o estado padrão (CSS assume o controle)
   document.querySelectorAll('.nav-tab').forEach(t => t.style.display = '');
   document.getElementById("app").style.display = "none";
@@ -23985,7 +23986,7 @@ function _comVigiar(dados) {
 }
 let _comVigiaRodando = false;
 async function _comVigiaConferir() {
-  if (_comVigiaRodando || !window._db || !_comVigiaLer().length) return;
+  if (!usuarioAtual || _comVigiaRodando || !window._db || !_comVigiaLer().length) return;
   _comVigiaRodando = true;
   const voltar = [];
   try {
