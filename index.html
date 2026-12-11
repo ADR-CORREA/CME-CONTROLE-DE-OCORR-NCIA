@@ -1927,6 +1927,9 @@ function _uipAvisar() { return false; }
           </label>
         </div>
 
+        <!-- (11/12/2026) trava vermelha: "sem violação" que não se confirmou pelo CPF (rv-busca.js) -->
+        <div id="rv-trava-semviol" class="idv-faixa cr" role="alert" style="display:none;margin-bottom:12px"><span class="idv-faixa-ic" aria-hidden="true">!</span><span id="rv-trava-semviol-txt"></span></div>
+
         <!-- Status / resultado da importação -->
         <div id="rv-status" style="display:none;margin-bottom:14px">
           <div id="rv-status-msg" style="background:var(--idv-ok-f);border:1px solid var(--idv-ok);border-radius:6px;padding:12px 16px;color:var(--idv-ok);font-weight:600;margin-bottom:12px"></div>
@@ -21471,25 +21474,33 @@ async function rv_gerarAutomatico(nomeOuFiltros, ini, fim, opts){
   const nome=lista?lista.length+' monitorados ('+lista.join(', ')+')':(filtros.monitorado||(filtros.cpf?'CPF '+filtros.cpf:'')||(filtros.mae?'filho(a) de '+filtros.mae:'')||(filtros.pai?'filho(a) de '+filtros.pai:''));
   if(!(typeof _r2Pronto==='function' && _r2Pronto())){ _mostrarToast('Sem conexão com o servidor do CME — tente de novo em instantes.','erro'); return; }
   _mostrarToast('\u{1F50E} Buscando no Metabase as violações de '+nome+'…');
-  let rows; const semResultado=[];
-  try{
-    const buscar=async f=>{
+  let rows; const semResultado=[], travas=[];
+  rvb_trava([]);
+  // (11/12/2026, id 7141) a busca passa por rv-busca.js: com CPF vai só pelo CPF; sem CPF, nome sem armadilha de espaço/acento
+  const buscar=async f=>{
       const qs=Object.entries(f).filter(([k,v])=>v&&k!=='monitorados').map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');
       const r=await fetch(r2_state.url.replace(/\/$/,'')+'/metabase/ocorrencias?'+qs+'&ini='+ini+'&fim='+fim,{headers:{'Authorization':'Bearer '+_workerToken()}});
       const d=await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(d.error||('erro '+r.status));
       return d.rows||[];
-    };
+  };
+  // c) nome e CPF de pessoas diferentes: trava e vai à auditoria (só id e período)
+  const travaBusca=b=>{ travas.push(b.trava); addLog('Gerador: busca bloqueada — o nome digitado não é o do CPF (id do CPF: '+(b.id||'?')+'), período '+ini.split('-').reverse().join('/')+' a '+fim.split('-').reverse().join('/'),{action:'rv-busca-bloqueada',modulo:'Relatório',alvo:'id '+(b.id||'?')}); };
+  const mostrarTravas=()=>{ if(!travas.length) return; _rv_grupos=[]; mudarAba('relatorio'); mudarSubAbaRel('gerador'); try{ rv_renderizarLista(); }catch(e){} rvb_trava(travas); _mostrarToast(travas[0],'erro'); };
+  try{
     if(lista){
       rows=[]; const vistos=new Set();
       for(const n of lista){
-        const rs=await buscar(Object.assign({},filtros,{monitorado:n}));
+        const b=await rvb_buscar(Object.assign({},filtros,{monitorado:n}),buscar);
+        if(b.trava){ travaBusca(b); continue; }
+        const rs=b.rows;
         if(!rs.length) semResultado.push(n);
         rs.forEach(x=>{ const k=String(x.id_ocorrencia||'')+'|'+String(x.monitorado||''); if(!vistos.has(k)){ vistos.add(k); rows.push(x); } });
       }
-    } else { rows=await buscar(filtros); if(!rows.length && filtros.monitorado) semResultado.push(filtros.monitorado); }
+    } else { const b=await rvb_buscar(filtros,buscar); rows=b.rows; if(b.trava) travaBusca(b); else if(!rows.length && filtros.monitorado) semResultado.push(filtros.monitorado); }
   }catch(e){ _mostrarToast('Não consegui buscar no Metabase: '+(e.message||e),'erro'); return; }
   const fmtBR=iso=>iso.split('-').reverse().join('/');
+  if(!rows.length && !semResultado.length && travas.length){ mostrarTravas(); return; }
   if(!rows.length && !semResultado.length){ _mostrarToast('Nenhuma violação de '+nome+' entre '+fmtBR(ini)+' e '+fmtBR(fim)+' no Metabase.','erro'); return; }
   // mesmas colunas da planilha que era exportada do Metabase
   const colUS=_rvDetectarColunaUS(rows.map(r=>r.data_ocorrencia_inicio));
@@ -21511,19 +21522,28 @@ async function rv_gerarAutomatico(nomeOuFiltros, ini, fim, opts){
     else try{
       _mostrarToast('\u{1F4C4} Sem violação no período: '+semResultado.join(', ')+' — buscando a ficha no AKILES para o relatório SEM VIOLAÇÃO…');
       const fs=await _mpFichasRobo(semResultado), nao=[];
-      semResultado.forEach(n=>{
-        const f=fs[n]; if(!f||!f.encontrado){ nao.push(n); return; }
+      for(const n of semResultado){
+        const f=fs[n]; if(!f||!f.encontrado){ nao.push(n); continue; }
+        // (11/12/2026, id 7141) zero só vira "sem violação" depois de a busca SÓ pelo CPF da ficha também dar zero
+        const conf=await rvb_confirmarSemViolacao(f, filtros, cpf=>buscar({cpf}));
+        const idF=t(f.idInterno).replace(/\D/g,'')||'?', perTxt=fmtBR(ini)+' a '+fmtBR(fim);
+        if(!conf.ok){
+          travas.push(conf.trava);
+          addLog('Gerador: relatório SEM VIOLAÇÃO bloqueado — id '+idF+', período '+perTxt+' ('+conf.motivo+(conf.n?', '+conf.n+' ocorrência(s) pelo CPF':'')+')',{action:'rv-sem-violacao-bloqueado',modulo:'Relatório',alvo:'id '+idF});
+          continue;
+        }
+        addLog('Gerador: SEM VIOLAÇÃO confirmado pelo CPF da ficha — id '+idF+', período '+perTxt,{action:'rv-sem-violacao',modulo:'Relatório',alvo:'id '+idF});
         const ps=Array.isArray(f.processos)?f.processos:[], p=ps.find(x=>x.principal&&/ativ/i.test(x.status||''))||ps.find(x=>/ativ/i.test(x.status||''))||ps[0]||{};
         const g=[{ nome:t(f.nome)||n, processo:t(p.processo), cpf:t((f.qualificacao||{}).cpf), competencia:'', comarca:'', tipo:'', idOc:'', ocorreu:'', duracao:'', disp:t(f.idInterno).replace(/\D/g,''),
           fim:'', endereco:'', contato:'', situacao:'', atendimento:'', comentario:'', _retirada:true, _semOcorrencia:true }];
         semGrupos.push(g); fichasSem[g[0].nome]=f;
-      });
+      }
       if(nao.length) _mostrarToast('Sem violação e não encontrado no AKILES: '+nao.join(', ')+' — confira o nome.','erro');
     }catch(e){ _mostrarToast('Sem violação no período: '+semResultado.join(', ')+' — não consegui buscar a ficha no AKILES ('+(e.message||e)+').','erro'); }
   }
-  if(!rows.length && !semGrupos.length) return;
+  if(!rows.length && !semGrupos.length){ mostrarTravas(); return; }
   _rv_grupos=Object.values(mapa).concat(semGrupos);
-  _rvAvisoProc([]);
+  _rvAvisoProc([]); rvb_trava(travas);
   _rv_planilha='Metabase (automático) — '+nome+(filtros.tipo?' — '+filtros.tipo:'')+' — '+fmtBR(ini)+' a '+fmtBR(fim);
   // abre o Gerador já carregado (o servidor confere ali o que vai no relatório)
   mudarAba('relatorio'); mudarSubAbaRel('gerador');
@@ -30644,6 +30664,7 @@ function estat_exportarResultado() {
 <script src="upload-imagem-pdf.js?v=20261020f4"></script>
 <script src="assinatura-foto.js?v=20261021a"></script>
 <script src="rv-conferencia.js?v=20261210b"></script>
+<script src="rv-busca.js?v=20261211a"></script>
 <script src="rv-conferencia-horario.js?v=20261022a"></script>
 <script src="parecer-ocorrencia.js?v=20261026a"></script>
 <script src="resposta-decisao.js?v=20261109a"></script>
