@@ -349,7 +349,7 @@ async function rvc_antesDeGerar(modo, selecionados) {
     return { grupo: g, itens: g.map(v => {
       const vg = comGps(v); let c = rvc_conferir(vg);
       if (/inclus/i.test(String(v.tipo || ''))) {
-        const extras = h && h.decs.length && typeof rvch_conferir === 'function' ? rvch_conferir(v, h.decs) : [];
+        const extras = h && h.decs.length && typeof rvch_conferir === 'function' ? rvch_conferir(v, h.decs, h.semRegra) : [];
         const geral = (h && h.avisos) || (hor._avisoGeral ? [hor._avisoGeral] : []);
         if (!avisouPasta && geral.length) { geral.forEach(t => extras.push({ nivel: 'aviso', codigo: 'decisao-pasta', texto: t })); avisouPasta = true; }
         c = _rvcJuntar(c, extras);
