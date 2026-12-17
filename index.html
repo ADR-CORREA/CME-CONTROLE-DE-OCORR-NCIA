@@ -17411,7 +17411,8 @@ async function mp_abrirPasta(data){
   const lista=it.map((x,i)=>Object.assign({_i:i},x)).sort((a,b)=>ordem(a)-ordem(b));
   el.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px">'
     +'<div style="font-size:14px"><b>Pasta de <span class="idv-data">'+_mpDataBR(d.data)+'</span></b> <span style="color:var(--idv-sec)">— '+it.length+' monitorado(s) · planilha '+_mpEsc(rs.arquivoMandados||'')+' · salva por '+_mpEsc(d.salvoPor||'')+'</span></div>'
-    +(rs.semFicha?'<button type="button" class="idv-btn mini criar" onclick="mp_rebuscarFichas()">Buscar fichas de novo ('+rs.semFicha+' sem ficha)</button>':'')
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap">'+(it.length&&typeof mpp_abrirEscolha==='function'&&['admin','gerencia'].includes(usuarioAtual?.nivel)?'<button type="button" class="idv-btn mini criar" onclick="mpp_abrirEscolha()" title="Ficha de cada monitorado com mandado (foto, CPF, telefone, endereço e situação no AKILES) — arquivo RESERVADO">Baixar PDF</button>':'')
+    +(rs.semFicha?'<button type="button" class="idv-btn mini criar" onclick="mp_rebuscarFichas()">Buscar fichas de novo ('+rs.semFicha+' sem ficha)</button>':'')+'</div>'
     +'</div>'
     +(!lista.length?'<div style="font-size:13px;color:var(--idv-sec)">Nenhum monitorado com mandado nesta pesquisa.</div>':'')
     +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px">'
@@ -30656,6 +30657,7 @@ function estat_exportarResultado() {
 <script src="saida-temp.js?v=20261022a"></script>
 <script src="violacoes-graves.js?v=20261022a"></script>
 <script src="radar-mandado.js?v=20261020f4"></script>
+<script src="mandado-pdf.js?v=20261217a"></script>
 <script src="rv-justificativas.js?v=20261210b"></script>
 <script src="usuarios-lote.js?v=20261112a"></script>
 <script src="estoque-plantao.js?v=20261112b"></script>
