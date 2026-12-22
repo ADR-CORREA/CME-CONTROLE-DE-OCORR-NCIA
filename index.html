@@ -23595,7 +23595,34 @@ function _cmeComboInit(selectId) {
 }
 
 /* ─── Init ───────────────────────────────────────────────────── */
+/* Quem assina = SEMPRE o servidor logado, a CADA abertura da aba (Comunicação e Jurídico).
+   (22/12/2026) Antes isso ficava depois do "já montei a aba, saio": só rodava na 1ª abertura.
+   Campo de nome vazio nessa hora (ou apagado depois) não voltava mais e o ofício saía só com
+   o cargo; e, trocando de usuário sem recarregar a página, ficava o nome do servidor ANTERIOR.
+   Se o nome no campo não é o de quem está logado, é trocado junto com o cargo; o decreto é
+   sempre o de quem está logado (vazio se ele não tiver) — nunca herda o de outro servidor. */
+function _preencherSignatarioLogado(idNome, idCargo, idDecWrap, idDecreto) {
+  const signatEl = document.getElementById(idNome);
+  const cargoEl  = document.getElementById(idCargo);
+  const nome = String(usuarioAtual?.nome || '').trim();
+  if (signatEl && signatEl.value.trim() !== nome) {
+    signatEl.value = nome;
+    if (cargoEl) cargoEl.value = usuarioAtual?.cargo || '';
+  } else if (cargoEl && !cargoEl.value && usuarioAtual?.cargo) {
+    cargoEl.value = usuarioAtual.cargo;
+  }
+  // Decreto: visível só para gerência e admin
+  const temDecreto = ['gerencia', 'admin'].includes(usuarioAtual?.nivel);
+  const decWrap = document.getElementById(idDecWrap);
+  if (decWrap) decWrap.style.display = temDecreto ? '' : 'none';
+  const decEl = document.getElementById(idDecreto);
+  if (decEl) decEl.value = usuarioAtual?.decreto || '';
+}
+// Documento sem o nome de quem assina não é gerado nem pega número.
+const _AVISO_SEM_SIGNATARIO = 'Falta o nome de quem assina (campo Signatário). Se o seu nome não aparece sozinho, peça ao administrador para conferir o nome no seu cadastro.';
+
 function com_init() {
+  _preencherSignatarioLogado('com-of-signatario', 'com-of-cargo', 'com-of-decreto-wrap', 'com-of-decreto');
   const selC = document.getElementById('com-of-comarca');
   if (!selC || selC.options.length > 1) return;
   COM_COMARCAS.forEach(c => {
@@ -23625,28 +23652,6 @@ function com_init() {
   const dd   = String(hoje.getDate()).padStart(2,'0');
   const mm   = String(hoje.getMonth()+1).padStart(2,'0');
   document.getElementById('com-of-data').value = `${hoje.getFullYear()}-${mm}-${dd}`;
-  // Signatário e cargo do operador logado
-  const signatEl = document.getElementById('com-of-signatario');
-  const cargoEl  = document.getElementById('com-of-cargo');
-  // SEMPRE o servidor logado. Antes só preenchia com o campo VAZIO
-  // (!signatEl.value): ao trocar de usuário sem recarregar a página (computador
-  // compartilhado), o nome/cargo do servidor ANTERIOR continuava no formulário e
-  // o documento saía assinado por OUTRA pessoa. Agora, se o nome no campo não é
-  // o de quem está logado, é corrigido (junto com o cargo).
-  if (signatEl && usuarioAtual?.nome && signatEl.value.trim() !== usuarioAtual.nome.trim()) {
-    signatEl.value = usuarioAtual.nome;
-    if (cargoEl) cargoEl.value = usuarioAtual?.cargo || '';
-  } else if (cargoEl && !cargoEl.value && usuarioAtual?.cargo) {
-    cargoEl.value = usuarioAtual.cargo;
-  }
-  // Decreto: visível só para gerência e admin; auto-preenche do perfil do usuário
-  const temDecreto = ['gerencia', 'admin'].includes(usuarioAtual?.nivel);
-  const decWrap = document.getElementById('com-of-decreto-wrap');
-  if (decWrap) decWrap.style.display = temDecreto ? '' : 'none';
-  // Sempre reflete o decreto de QUEM ESTÁ LOGADO (vazio se ele não tiver):
-  // nunca herda o decreto de outro servidor que usou a tela antes.
-  const decEl = document.getElementById('com-of-decreto');
-  if (decEl) decEl.value = usuarioAtual?.decreto || '';
   _cmeComboInit('com-of-comarca');
   _cmeComboInit('com-of-vara');
   com_setupDropZone(); // inicializa drag-and-drop de anexos
@@ -24177,6 +24182,7 @@ function _comFaltaNoOficio() {
     if (!v('com-of-nome')) return 'Informe o nome do monitorado.';
     if (!v('com-of-processo')) return 'Informe o número do processo.';
   }
+  if (!v('com-of-signatario')) return _AVISO_SEM_SIGNATARIO;
   return '';
 }
 let _comGerandoOficio = false;
@@ -25591,6 +25597,7 @@ async function _bmonPreencherJur(d) {
 /* ══ Jurídico — funções de painel ═══════════════════════════════ */
 
 function jur_init() {
+  _preencherSignatarioLogado('jur-signatario', 'jur-cargo', 'jur-decreto-wrap', 'jur-decreto');
   // Popula comarca
   const selC = document.getElementById('jur-comarca');
   if (!selC || selC.options.length > 1) return;
@@ -25606,28 +25613,6 @@ function jur_init() {
   const dd = String(hoje.getDate()).padStart(2,'0');
   const mm = String(hoje.getMonth()+1).padStart(2,'0');
   document.getElementById('jur-data').value = `${hoje.getFullYear()}-${mm}-${dd}`;
-  // Signatário e cargo do operador logado
-  const signatEl = document.getElementById('jur-signatario');
-  const cargoEl  = document.getElementById('jur-cargo');
-  // SEMPRE o servidor logado. Antes só preenchia com o campo VAZIO
-  // (!signatEl.value): ao trocar de usuário sem recarregar a página (computador
-  // compartilhado), o nome/cargo do servidor ANTERIOR continuava no formulário e
-  // o documento saía assinado por OUTRA pessoa. Agora, se o nome no campo não é
-  // o de quem está logado, é corrigido (junto com o cargo).
-  if (signatEl && usuarioAtual?.nome && signatEl.value.trim() !== usuarioAtual.nome.trim()) {
-    signatEl.value = usuarioAtual.nome;
-    if (cargoEl) cargoEl.value = usuarioAtual?.cargo || '';
-  } else if (cargoEl && !cargoEl.value && usuarioAtual?.cargo) {
-    cargoEl.value = usuarioAtual.cargo;
-  }
-  // Decreto: visível só para gerência e admin; auto-preenche do perfil do usuário
-  const temDecreto = ['gerencia', 'admin'].includes(usuarioAtual?.nivel);
-  const decWrap = document.getElementById('jur-decreto-wrap');
-  if (decWrap) decWrap.style.display = temDecreto ? '' : 'none';
-  // Sempre o decreto de QUEM ESTÁ LOGADO (vazio se ele não tiver) — nunca herda
-  // o decreto de outro servidor que usou a tela antes.
-  const jurDecEl = document.getElementById('jur-decreto');
-  if (jurDecEl) jurDecEl.value = usuarioAtual?.decreto || '';
 }
 
 function jur_atualizarVaras() {
@@ -25745,6 +25730,7 @@ async function jur_copiar() {
 function jur_gerarDoc() {
   const txt      = (document.getElementById('jur-texto')?.value || '').trim();
   if (!txt) { _mostrarToast('\u{26A0}\u{FE0F} Nenhum texto para gerar.', 'erro'); return; }
+  if (!(document.getElementById('jur-signatario')?.value || '').trim()) { _mostrarToast('\u{26A0}\u{FE0F} ' + _AVISO_SEM_SIGNATARIO, 'erro'); return; }
 
   const numero   = (document.getElementById('jur-numero')?.value || '').trim();
   const dataVal  = document.getElementById('jur-data')?.value || '';
@@ -25885,6 +25871,7 @@ ${paragsHtml}
 function jur_gerarPDF() {
   const txt = (document.getElementById('jur-texto')?.value || '').trim();
   if (!txt) { _mostrarToast('\u{26A0}\u{FE0F} Nenhum texto para gerar. Selecione um modelo primeiro.', 'erro'); return; }
+  if (!(document.getElementById('jur-signatario')?.value || '').trim()) { _mostrarToast('\u{26A0}\u{FE0F} ' + _AVISO_SEM_SIGNATARIO, 'erro'); return; }
 
   const signat  = (document.getElementById('jur-signatario')?.value || '').trim();
   const assImg  = _assinaturaDoLogado();
@@ -26688,6 +26675,7 @@ async function com_gerarPDFComAnexos() {
 
 /* ── Geração efetiva do PDF (chamado após seleção de páginas) ── */
 async function _comGerarPDFExec() {
+  if (!(document.getElementById('com-of-signatario')?.value || '').trim()) return _mostrarToast('\u{26A0}\u{FE0F} ' + _AVISO_SEM_SIGNATARIO, 'erro');
   if (!(await _comGarantirNumero())) return; // número reservado na central antes de gerar
   const texto = document.getElementById('com-of-texto').value.trim();
   const btn   = document.getElementById('com-btn-pdf-anexos');
