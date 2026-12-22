@@ -24623,6 +24623,9 @@ function com_reusarNumero(numero, ano) {
   com_mudarView('gerar');
   const setV = (id, v) => { const el = document.getElementById(id); if (el && v != null) el.value = v; };
   setV('com-of-numero', numero);
+  // (22/12/2026) Número escolhido de propósito: sem isto a reserva tratava como automático e
+  // pedia à central um número NOVO — o ofício "refeito" saía com outro número.
+  _comNumeroManual = true;
   if (reg) {
     if (reg.data) setV('com-of-data', reg.data);
     setV('com-of-nome', reg.monitorado);
